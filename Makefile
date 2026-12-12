@@ -17,10 +17,12 @@ pipeline:           ## bronze -> silver -> gold for every day (one Spark session
 	python -m ctl.pipeline --start $(START) --end $(END)
 
 snapshots:          ## replay the SCD2 snapshot day by day, in order
+	mkdir -p $(LAKE_ROOT)/warehouse
 	cd dbt && for d in $$(python -c "import datetime as t;s=t.date.fromisoformat('$(START)');e=t.date.fromisoformat('$(END)');print(' '.join(str(s+t.timedelta(i)) for i in range((e-s).days+1)))"); do \
 	  dbt snapshot --profiles-dir . --vars "{snapshot_ds: '$$d'}" --quiet || exit 1; done
 
 dbt:                ## build + test all dbt models
+	mkdir -p $(LAKE_ROOT)/warehouse
 	cd dbt && dbt build --profiles-dir . --exclude resource_type:snapshot
 
 quality:            ## run the quality gate for every day
