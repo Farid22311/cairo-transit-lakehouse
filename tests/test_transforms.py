@@ -30,11 +30,15 @@ def _ev(**kw):
 def test_parse_ts_handles_all_formats_and_egypt_dst(spark):
     df = spark.createDataFrame([("2026-10-05T07:00:00+03:00",), ("2026-10-05T04:00:00Z",),
                                 ("2026-10-05 07:00:00",), ("2026-11-05 07:00:00",), ("garbage",)], "s string")
-    out = [r.t for r in df.select(parse_ts(F.col("s")).alias("t")).collect()]
-    summer = datetime(2026, 10, 5, 7, 0)  # Spark returns session-local (Cairo) naive datetimes
-    assert out[0] == out[1] == out[2] == summer
-    assert out[3] == datetime(2026, 11, 5, 7, 0)
-    assert out[4] is None
+    # Render inside Spark (session TZ = Africa/Cairo). collect() would convert to the
+    # *machine's* local zone, which differs between a laptop and a UTC CI runner.
+    parsed = df.select(parse_ts(F.col("s")).alias("t"))
+    local = [r.v for r in parsed.select(F.date_format("t", "yyyy-MM-dd HH:mm XXX").alias("v")).collect()]
+    utc = [r.v for r in parsed.select(F.date_format(F.to_utc_timestamp("t", "Africa/Cairo"), "HH:mm").alias("v")).collect()]
+    assert local[:3] == ["2026-10-05 07:00 +03:00"] * 3          # summer time: UTC+3
+    assert local[3] == "2026-11-05 07:00 +02:00"                 # after the 30 Oct switch: UTC+2
+    assert utc == ["04:00", "04:00", "04:00", "05:00", None]
+    assert local[4] is None
 
 
 def test_validate_events_quarantines_and_dedupes(spark):
