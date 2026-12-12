@@ -1,0 +1,49 @@
+# Local stack: Postgres (Airflow metadata) + Airflow 3 (standalone: api-server, scheduler,
+# dag-processor and triggerer in one container, LocalExecutor). UI on http://localhost:8080
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 5s
+      retries: 10
+
+  airflow:
+    build: .
+    command: standalone
+    depends_on:
+      postgres: {condition: service_healthy}
+    ports: ["8080:8080"]
+    environment:
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres/airflow
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/project/airflow/dags
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"   # local dev only: no login
+      AIRFLOW__CORE__DEFAULT_TIMEZONE: Africa/Cairo
+      CTL_PROJECT_DIR: /opt/project
+      LAKE_ROOT: /opt/project/data
+      SPARK_MASTER: local[2]
+    volumes:
+      - ./:/opt/project
+
+  # One-shot runner, no Airflow needed (avoids Spark-on-Windows issues):
+  #   docker compose run --rm pipeline all --days 14
+  pipeline:
+    build: .
+    profiles: [cli]
+    entrypoint: ["python", "/opt/project/run.py"]
+    working_dir: /opt/project
+    environment:
+      LAKE_ROOT: /opt/project/data
+      SPARK_MASTER: local[2]
+    volumes:
+      - ./:/opt/project
+
+volumes:
+  pgdata:

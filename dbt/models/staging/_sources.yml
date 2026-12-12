@@ -1,0 +1,30 @@
+version: 2
+
+sources:
+  - name: gold
+    description: Spark-produced gold layer (Parquet, partitioned by trip_date).
+    meta:
+      external_location: "read_parquet('{{ env_var(\"LAKE_ROOT\") }}/gold/{name}/**/*.parquet', hive_partitioning = true, union_by_name = true)"
+    tables:
+      - name: fact_bookings
+        description: One row per booking, final status folded from the event stream.
+        columns:
+          - name: booking_id
+            data_tests: [unique, not_null]
+      - name: fact_trip_performance
+        description: One row per scheduled trip with punctuality and load KPIs.
+        columns:
+          - name: trip_id
+            data_tests: [unique, not_null]
+      - name: dim_routes
+        meta:
+          external_location: "read_parquet('{{ env_var(\"LAKE_ROOT\") }}/gold/dim_routes/*.parquet')"
+      - name: dim_stops
+        meta:
+          external_location: "read_parquet('{{ env_var(\"LAKE_ROOT\") }}/gold/dim_stops/*.parquet')"
+  - name: silver
+    description: Cleaned daily CRM user extracts (full snapshot each day).
+    meta:
+      external_location: "read_parquet('{{ env_var(\"LAKE_ROOT\") }}/silver/{name}/**/*.parquet', hive_partitioning = true)"
+    tables:
+      - name: users

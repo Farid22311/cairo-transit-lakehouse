@@ -1,0 +1,31 @@
+name: cairo_transit
+version: "1.0.0"
+config-version: 2
+profile: cairo_transit
+
+model-paths: ["models"]
+snapshot-paths: ["snapshots"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+target-path: "target"
+clean-targets: ["target", "dbt_packages"]
+
+flags:
+  send_anonymous_usage_stats: false
+
+vars:
+  on_time_threshold_min: 5
+  # which daily users extract the SCD2 snapshot reads; the Airflow DAG passes {{ ds }}
+  snapshot_ds: "2026-11-29"
+
+models:
+  cairo_transit:
+    staging:
+      +materialized: view
+      +schema: staging
+    intermediate:
+      +materialized: view
+      +schema: intermediate
+    marts:
+      +materialized: table
+      +schema: marts

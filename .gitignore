@@ -1,0 +1,13 @@
+data/
+dbt/target/
+dbt/logs/
+dbt/.user.yml
+spark-warehouse/
+metastore_db/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.log
+.terraform/
+*.tfstate*
+.env

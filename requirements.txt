@@ -1,0 +1,6 @@
+pyspark==4.3.0
+duckdb==2.0.1
+dbt-core==1.12.8
+dbt-duckdb==1.11.1
+pyarrow==26.0.1
+pandas<3            # pyspark 4.3 officially supports pandas 2.x

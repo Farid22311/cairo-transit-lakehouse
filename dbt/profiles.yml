@@ -1,0 +1,15 @@
+cairo_transit:
+  target: local
+  outputs:
+    local:
+      type: duckdb
+      path: "{{ env_var('LAKE_ROOT') }}/warehouse/cairo_transit.duckdb"
+      threads: 4
+    # Same models against the AWS lake: DuckDB reads s3:// via httpfs, or switch to dbt-athena.
+    aws:
+      type: duckdb
+      path: ":memory:"
+      extensions: [httpfs, parquet]
+      settings:
+        s3_region: "{{ env_var('AWS_REGION', 'eu-central-1') }}"
+      threads: 4

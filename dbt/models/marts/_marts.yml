@@ -1,0 +1,82 @@
+version: 2
+
+models:
+  - name: fct_bookings
+    description: >
+      Booking-grain fact. Incremental (delete+insert on booking_id) with a 3-day
+      trailing window because late events keep changing recent bookings.
+    columns:
+      - name: booking_id
+        data_tests: [unique, not_null]
+      - name: user_id
+        data_tests: [not_null]
+      - name: trip_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('fct_trips'), field: trip_id}
+              config: {severity: warn}   # bookings for trips scheduled after the last load are expected
+      - name: booking_status
+        data_tests:
+          - accepted_values:
+              arguments: {values: ['booked', 'completed', 'cancelled', 'no_show']}
+      - name: fare_egp
+        data_tests:
+          - value_in_range:
+              arguments: {min_value: 0, max_value: 500}
+      - name: user_tier_at_booking
+        data_tests:
+          - accepted_values:
+              arguments: {values: ['basic', 'plus', 'corporate', 'unknown']}
+
+  - name: fct_trips
+    description: Trip-grain fact with punctuality band and route name.
+    columns:
+      - name: trip_id
+        data_tests: [unique, not_null]
+      - name: route_id
+        data_tests:
+          - relationships:
+              arguments: {to: ref('dim_routes'), field: route_id}
+      - name: punctuality_band
+        data_tests:
+          - accepted_values:
+              arguments: {values: ['cancelled', 'early_or_exact', 'on_time', 'late_5_15', 'late_15_plus']}
+      - name: load_factor
+        data_tests:
+          - value_in_range:
+              arguments: {min_value: 0, max_value: 1.0}
+
+  - name: dim_users
+    columns:
+      - name: user_id
+        data_tests: [unique, not_null]
+      - name: tier
+        data_tests:
+          - accepted_values:
+              arguments: {values: ['basic', 'plus', 'corporate']}
+
+  - name: dim_routes
+    columns:
+      - name: route_id
+        data_tests: [unique, not_null]
+
+  - name: mart_route_daily
+    description: One row per route per service day — the ops morning report.
+    data_tests:
+      - unique_combination:
+          arguments: {columns: [route_id, trip_date]}
+    columns:
+      - name: on_time_rate
+        data_tests:
+          - value_in_range:
+              arguments: {min_value: 0, max_value: 1}
+
+  - name: mart_punctuality_by_hour
+  - name: mart_user_weekly_retention
+    columns:
+      - name: retention_rate
+        data_tests:
+          - value_in_range:
+              arguments: {min_value: 0, max_value: 1}
+  - name: mart_revenue_by_segment
