@@ -1,7 +1,7 @@
 -- Weekly cohort retention: of riders whose first completed ride was in week W,
 -- what share rode again in week W+n?
 with rides as (
-    select distinct user_id, date_trunc('week', trip_date) as ride_week
+    select distinct user_id, {{ service_week('trip_date') }} as ride_week   -- Sunday-start work week
     from {{ ref('fct_bookings') }}
     where booking_status = 'completed'
 ),
@@ -9,7 +9,7 @@ first_ride as (
     select user_id, min(ride_week) as cohort_week from rides group by user_id
 ),
 activity as (
-    select f.cohort_week, date_diff('week', f.cohort_week, r.ride_week) as week_number, r.user_id
+    select f.cohort_week, cast(date_diff('day', f.cohort_week, r.ride_week) / 7 as integer) as week_number, r.user_id
     from rides r join first_ride f using (user_id)
 ),
 cohort_size as (
