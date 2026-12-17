@@ -3,6 +3,9 @@
     landing ready? -> bronze -> silver -> quality gate -> gold -> dbt snapshot -> dbt build -> publish
 
 * Scheduled 04:30 Cairo time, after the CRM extract (03:00) and app event export land.
+* CronDataIntervalTimetable, not a bare cron string: Airflow 3 turns a cron string into a
+  CronTriggerTimetable, whose `ds` is the run day itself (today, before any trips have run).
+  With a data interval, the 04:30 run on day D+1 processes `ds` = D, the day that just finished.
 * catchup=True + idempotent jobs  => `airflow dags backfill` re-creates history safely.
 * max_active_runs=1               => the SCD2 snapshot must see days in order.
 * The quality gate stops bad data before it reaches gold / dashboards.
@@ -16,17 +19,20 @@ from datetime import timedelta
 import pendulum
 from airflow.providers.standard.operators.bash import BashOperator
 from airflow.sdk import dag, task
+from airflow.timetables.interval import CronDataIntervalTimetable
 
 PROJECT = os.environ.get("CTL_PROJECT_DIR", "/opt/project")
 LAKE_ROOT = os.environ.get("LAKE_ROOT", f"{PROJECT}/data")
-ENV = {"PYTHONPATH": f"{PROJECT}/src", "LAKE_ROOT": LAKE_ROOT, "PATH": os.environ.get("PATH", "")}
+# Added on top of the worker's environment (append_env=True), so JAVA_HOME, HOME and
+# SPARK_MASTER from docker-compose still reach Spark and dbt.
+ENV = {"PYTHONPATH": f"{PROJECT}/src", "LAKE_ROOT": LAKE_ROOT}
 DBT = f"cd {PROJECT}/dbt && dbt --no-use-colors"
 DBT_FLAGS = "--profiles-dir . --target local"
 
 
 @dag(
     dag_id="cairo_transit_daily",
-    schedule="30 4 * * *",
+    schedule=CronDataIntervalTimetable("30 4 * * *", timezone="Africa/Cairo"),
     start_date=pendulum.datetime(2026, 10, 1, tz="Africa/Cairo"),
     catchup=True,
     max_active_runs=1,
@@ -40,20 +46,23 @@ def cairo_transit_daily():
         """Wait until the users extract for `ds` exists (it lands every day, weekends included)."""
         return os.path.exists(f"{LAKE_ROOT}/landing/users/dt={ds}")
 
-    bronze = BashOperator(task_id="bronze", bash_command="python -m ctl.jobs.bronze --ds {{ ds }}", env=ENV)
-    silver = BashOperator(task_id="silver", bash_command="python -m ctl.jobs.silver --ds {{ ds }}", env=ENV)
-    quality_gate = BashOperator(task_id="quality_gate", bash_command="python -m ctl.quality --ds {{ ds }}", env=ENV)
-    gold = BashOperator(task_id="gold", bash_command="python -m ctl.jobs.gold --ds {{ ds }}", env=ENV)
+    bronze = BashOperator(task_id="bronze", bash_command="python -m ctl.jobs.bronze --ds {{ ds }}", env=ENV, append_env=True)
+    silver = BashOperator(task_id="silver", bash_command="python -m ctl.jobs.silver --ds {{ ds }}", env=ENV, append_env=True)
+    quality_gate = BashOperator(task_id="quality_gate", bash_command="python -m ctl.quality --ds {{ ds }}",
+                                env=ENV, append_env=True)
+    gold = BashOperator(task_id="gold", bash_command="python -m ctl.jobs.gold --ds {{ ds }}", env=ENV, append_env=True)
 
     dbt_snapshot = BashOperator(
         task_id="dbt_snapshot",
         bash_command=f"{DBT} snapshot {DBT_FLAGS} --vars '{{snapshot_ds: \"{{{{ ds }}}}\"}}'",
         env=ENV,
+        append_env=True,
     )
     dbt_build = BashOperator(
         task_id="dbt_build",
         bash_command=f"{DBT} build {DBT_FLAGS} --exclude resource_type:snapshot",
         env=ENV,
+        append_env=True,
     )
 
     @task
