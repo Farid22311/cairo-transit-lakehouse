@@ -5,11 +5,14 @@ Incremental strategy ("affected partitions"):
   trip, completed/rated on the day, plus late deliveries the day after). So a
   run for `ds` cannot just append. Instead it:
     1. finds every trip_date touched by events that landed on `ds`;
-    2. re-reads all silver events that could belong to those trip_dates
-       (landing window [min(trip_date) - 3d, ds]);
+    2. re-reads ALL silver events that could belong to those trip_dates
+       (every landing day from min(trip_date) - 3d onwards, not just up to `ds`);
     3. rebuilds the booking state + trip KPIs for exactly those trip_dates and
        overwrites only those partitions (dynamic partition overwrite).
   Result: re-runs and out-of-order backfills converge to the same answer.
+  (Capping the window at `ds` would let a re-run of an old day overwrite a
+  partition with an older, partial view of it. tests/test_gold_idempotency.py
+  guards against that.)
 
     python -m ctl.jobs.gold --ds 2026-10-05
 """
@@ -17,7 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
-from datetime import date, timedelta
+from datetime import timedelta
 
 from pyspark.sql import DataFrame, Window
 from pyspark.sql import functions as F
@@ -123,16 +126,18 @@ def run(ds: str, spark=None) -> dict:
     affected = sorted(r.trip_date for r in spark.read.parquet(src).select("trip_date").distinct().collect())
     # Trips scheduled after `ds` are still taking bookings; they will be rebuilt by later runs too,
     # but writing them now gives forward-looking "booked seats" visibility.
+    # No upper bound on the landing day: a re-run of an old `ds` must still see the
+    # events that landed after it, or it would overwrite the partition with stale state.
     lo = (min(affected) - timedelta(days=LANDING_LOOKBACK_DAYS)).isoformat()
     events = (spark.read.parquet(f"{p.silver}/booking_events")
-              .filter((F.col("dt") >= lo) & (F.col("dt") <= ds))
+              .filter(F.col("dt") >= lo)
               .filter(F.col("trip_date").isin(affected)))
 
     bookings = build_booking_state(events).cache()
 
     trip_dirs = [f"{p.silver}/trips/dt={d}" for d in affected if path_exists(spark, f"{p.silver}/trips/dt={d}")]
     se_dirs = [f"{p.silver}/stop_events/dt={d}" for d in affected
-               if d <= date.fromisoformat(ds) and path_exists(spark, f"{p.silver}/stop_events/dt={d}")]
+               if path_exists(spark, f"{p.silver}/stop_events/dt={d}")]
 
     bookings.write.mode("overwrite").partitionBy("trip_date").parquet(f"{p.gold}/fact_bookings")
 
