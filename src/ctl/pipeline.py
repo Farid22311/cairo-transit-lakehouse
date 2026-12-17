@@ -10,6 +10,8 @@ import json
 import time
 from datetime import date, timedelta
 
+from ctl import quality
+from ctl.config import get_paths
 from ctl.jobs import bronze, gold, silver
 from ctl.jobs.common import spark_session
 
@@ -19,6 +21,13 @@ def run_day(ds: str, spark) -> dict:
     out = {"ds": ds, "bronze": bronze.run(ds, spark)}
     s = silver.run(ds, spark)
     out["silver"] = {k: v for k, v in s.items() if k != "ds"}
+    # Same order as the Airflow DAG: nothing reaches gold unless the gate passes.
+    if "events_in" in s and not get_paths().root.startswith("s3"):  # silver writes reports locally only
+        gate = quality.evaluate(ds)
+        out["quality_gate"] = {"passed": gate["passed"], "warnings": gate["warnings"]}
+        if not gate["passed"]:
+            print(json.dumps(out, default=str), flush=True)
+            raise SystemExit(f"quality gate failed for {ds}: {json.dumps(gate['checks'])}")
     g = gold.run(ds, spark)
     out["gold"] = {"affected_trip_dates": len(g["affected_trip_dates"]), "bookings": g.get("bookings"),
                    "trips": g.get("trips")}

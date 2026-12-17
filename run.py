@@ -76,6 +76,8 @@ def main() -> None:
                 if r.returncode:
                     failed.append(f.stem)
             print("quality gate:", "all days passed" if not failed else f"FAILED on {failed}")
+            if failed:
+                sys.exit(1)
         elif step == "snapshots":
             (lake / "warehouse").mkdir(parents=True, exist_ok=True)
             for d in days(a.start, end):
