@@ -1,6 +1,6 @@
 -- Revenue split by the rider's tier *at the time of booking* (thanks to the SCD2 snapshot).
 select
-    date_trunc('week', trip_date)                    as week,
+    {{ service_week('trip_date') }}               as week,       -- Sunday-start work week
     user_tier_at_booking                             as tier,
     payment_method,
     count(*)                                         as bookings,
