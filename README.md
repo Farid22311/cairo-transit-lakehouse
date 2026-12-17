@@ -61,7 +61,7 @@ flowchart LR
 | Silver | PySpark | Schema contract, 3 timestamp formats parsed, validation rules, dedupe, quarantine with reasons, schema-drift detection |
 | Gate | Python | Fails the run on a quarantine spike, a duplicate storm, or a volume anomaly against the trailing 7-workday median |
 | Gold | PySpark | Booking state folded from the event stream, plus trip punctuality and load KPIs. Rebuilds only the **affected partitions** |
-| Marts | dbt (DuckDB) | Incremental `fct_bookings`, SCD2 snapshot, point-in-time joins, 4 analytical marts, 27 data tests |
+| Marts | dbt (DuckDB) | Incremental `fct_bookings`, SCD2 snapshot, point-in-time joins, 4 analytical marts, 28 data tests |
 | Orchestration | Airflow 3 | Sensor → bronze → silver → gate → gold → dbt snapshot → dbt build → KPI summary |
 | Cloud | Terraform | S3 lake with lifecycle rules, EMR Serverless (Spark), Glue catalog + crawler, Athena workgroup with a cost guardrail |
 
@@ -77,8 +77,9 @@ flowchart LR
 | **Bad records** (null `user_id`, negative fares, malformed JSON) | Routed to `quarantine/` with the raw payload and a reason, so they can be fixed and replayed |
 | **The CRM sends a full extract daily, with no CDC** | A dbt snapshot builds **SCD Type 2** history (13,637 versions for 12,000 users). Bookings join it *point-in-time*, so revenue by tier is correct historically |
 | **Bookings stay mutable for days** | dbt `fct_bookings` is incremental (`delete+insert` on `booking_id`) with a 3-day trailing window |
-| **Weekends are Friday and Saturday** | Empty days are expected. The volume check compares workdays with workdays |
+| **Weekends are Friday and Saturday** | Empty days are expected. The volume check compares workdays with workdays, and weekly marts start on Sunday (`service_week` macro), not on ISO Monday |
 | **Idempotency** | Dynamic partition overwrite everywhere. Airflow `catchup=True`, `max_active_runs=1` (the snapshot must see days in order) |
+| **Airflow 3 scheduling semantics** | A bare cron string becomes a `CronTriggerTimetable` in Airflow 3, so `ds` would be *today*, before the day's trips run. The DAG uses `CronDataIntervalTimetable`, so the 04:30 run processes the day that just ended |
 
 A dbt test earned its keep during development: `value_in_range(load_factor, 0, 1)` failed on 65 trips. The generator was selling a 2-seat booking into the last seat. The fix went upstream, not into the test.
 
@@ -103,9 +104,9 @@ A dbt test earned its keep during development: `value_in_range(load_factor, 0, 1
 
 ## Quality and testing
 
-- **Unit tests (pytest + local Spark):** timestamp parsing across DST, every quarantine rule, dedupe, schema-drift detection, booking-state folding (status priority, cross-day duplicates, no-shows are charged), trip punctuality and load factor, and quality-gate thresholds.
-- **dbt tests (27, all passing):** unique / not-null / accepted values / relationships, plus custom generic tests (`value_in_range`, `unique_combination`) and singular tests: revenue reconciles between trip grain and booking grain, SCD2 versions never overlap, and operated trips always have an arrival.
-- **Quality gate in the DAG:** quarantine rate ≤ 2%, duplicate rate ≤ 5%, volume within 0.5×–1.8× of the 7-workday median.
+- **Unit tests (pytest + local Spark):** timestamp parsing across DST, every quarantine rule, dedupe, schema-drift detection, booking-state folding (status priority, cross-day duplicates, no-shows are charged), trip punctuality and load factor, quality-gate thresholds, and **gold idempotency** (re-running an older day after a newer one must not change the result).
+- **dbt tests (28, all passing):** unique / not-null / accepted values / relationships, plus custom generic tests (`value_in_range`, `unique_combination`) and singular tests: revenue reconciles between trip grain and booking grain, SCD2 versions never overlap, operated trips always have an arrival, and weekly marts bucket by the Sunday-start work week.
+- **Quality gate, in the DAG and in `run.py`, between silver and gold:** quarantine rate ≤ 2%, duplicate rate ≤ 5%, volume within 0.5×–1.8× of the 7-workday median.
 - **CI (GitHub Actions):** ruff and pytest, then an **end-to-end run on 14 days of data**, then `terraform fmt` and `terraform validate`.
 
 ## Run it
