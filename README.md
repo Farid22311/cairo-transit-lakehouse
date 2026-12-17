@@ -63,7 +63,7 @@ flowchart LR
 | Gold | PySpark | Booking state folded from the event stream, plus trip punctuality and load KPIs. Rebuilds only the **affected partitions** |
 | Marts | dbt (DuckDB) | Incremental `fct_bookings`, SCD2 snapshot, point-in-time joins, 4 analytical marts, 28 data tests |
 | Orchestration | Airflow 3 | Sensor → bronze → silver → gate → gold → dbt snapshot → dbt build → KPI summary |
-| Cloud | Terraform | S3 lake with lifecycle rules, EMR Serverless (Spark), Glue catalog + crawler, Athena workgroup with a cost guardrail |
+| Cloud | Terraform | S3 lake with lifecycle rules, EMR Serverless (Spark), Glue catalog + crawler, Athena workgroup with a cost guardrail. Infrastructure is provisioned and validated; the jobs run locally and in CI |
 
 ## Engineering decisions worth discussing
 
@@ -136,13 +136,13 @@ make up               # Airflow 3 + Postgres, UI at http://localhost:8080
 # enable the DAG "cairo_transit_daily"; catchup backfills from 2026-10-01
 ```
 
-**On AWS:**
+**On AWS (infrastructure only, for now):**
 
 ```bash
 cd infra/terraform && terraform init && terraform apply
-# then run the same jobs on EMR Serverless with LAKE_ROOT=s3a://<lake_bucket>,
-# and query gold through Athena (Glue crawler registers the tables)
 ```
+
+This provisions the cloud side of the lakehouse: the S3 lake, an EMR Serverless application, the Glue catalog and crawler, and an Athena workgroup, with least-privilege IAM. The pipeline itself has been run and tested locally and in CI, **not yet on EMR**. Two things need to change first, and they are listed under *What I would do next*: the quality-gate reports are written to the local filesystem, and the `aws` dbt profile still needs `s3://` paths (or dbt-athena).
 
 ## Repository layout
 
@@ -165,5 +165,6 @@ tests/                 pytest unit tests
 
 - Use Apache Iceberg tables in place of plain Parquet partitions, for `MERGE` and time travel.
 - Stream the booking events (Kafka → Spark Structured Streaming) to get same-day KPIs.
-- Run the jobs on EMR Serverless from Airflow (`EmrServerlessStartJobOperator`), and add alerting on the quality gate.
+- Run the jobs on EMR Serverless from Airflow (`EmrServerlessStartJobOperator`). This needs the silver run reports (which the quality gate reads) written to S3 instead of the local disk, and the `aws` dbt profile pointed at `s3://` paths or switched to dbt-athena.
+- Add alerting on the quality gate.
 - Add a Metabase or Superset dashboard on top of the marts.

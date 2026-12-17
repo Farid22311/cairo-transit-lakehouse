@@ -3,10 +3,15 @@
 #   -> Glue Data Catalog + crawler over gold -> Athena for SQL / BI.
 
 data "aws_caller_identity" "me" {}
+data "aws_region" "current" {}
 
 locals {
   name   = "cairo-transit-${var.env}"
   bucket = "${local.name}-lake-${data.aws_caller_identity.me.account_id}"
+
+  # Glue ARNs for this project's gold database only (no account-wide "*").
+  glue_prefix  = "arn:aws:glue:${data.aws_region.current.name}:${data.aws_caller_identity.me.account_id}"
+  glue_db_name = replace("${local.name}_gold", "-", "_")
 }
 
 # ---------------- S3 data lake ----------------
@@ -96,7 +101,12 @@ data "aws_iam_policy_document" "emr_job" {
     sid = "GlueCatalog"
     actions = ["glue:GetDatabase", "glue:GetTable", "glue:GetTables", "glue:CreateTable",
     "glue:UpdateTable", "glue:GetPartitions", "glue:BatchCreatePartition"]
-    resources = ["*"]
+    # Glue authorises table actions against the catalog, the database and the table ARNs together.
+    resources = [
+      "${local.glue_prefix}:catalog",
+      "${local.glue_prefix}:database/${local.glue_db_name}",
+      "${local.glue_prefix}:table/${local.glue_db_name}/*",
+    ]
   }
 }
 
@@ -107,7 +117,7 @@ resource "aws_iam_role_policy" "emr_job" {
 
 # ---------------- Glue catalog + crawler over gold ----------------
 resource "aws_glue_catalog_database" "gold" {
-  name = replace("${local.name}_gold", "-", "_")
+  name = local.glue_db_name
 }
 
 data "aws_iam_policy_document" "glue_assume" {
